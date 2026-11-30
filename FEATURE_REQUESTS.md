@@ -95,6 +95,85 @@ clearance), honoured by `move`, `place_near`, `stamp` and reported by `pcb check
 heights from the 3D models or a height field. Connector gender (a plug must meet a receptacle) is
 not checked either.
 
+### FR-067: Mate connectors with distinct plug and receptacle land patterns
+
+**Open.** Support board-to-board plug/receptacle pairs whose contacts share a
+mating axis and pin pitch while their SMD solder lands sit at different
+transverse offsets from the centreline, or whose polarized guide pegs sit at
+distinct positions rather than coinciding with each other. `_where` and
+`_pair_pads` in `src\kat\pcb\mating.py` currently match SMD pads by copper
+centre and unnumbered guide holes hole-to-hole within `tolerance` and
+`hole_tolerance`; widening those tolerances to span row offsets masks real
+placement errors of similar magnitude.
+
+Allow mating by connector contact geometry instead of identical land centres:
+for example per-pin mating coordinates from footprint metadata or a sidecar, or
+pad positions projected onto the connector's contact axis, paired with a
+footprint-level origin, orientation and pin-1 check plus the existing per-pin
+net check. Check connector guide pegs against the opposite board's holes,
+outline or parts rather than requiring plug and receptacle pegs to coincide,
+while preserving existing pad-centre matching when no contact geometry is given.
+
+### FR-068: Preflight `cqx` capabilities and preserve 2D results in stack checks
+
+**Partial.** Before `mate_stack` in `src\kat\pcb\stacking.py` exports board STEP
+files, check that `cqx` is available and supports the features generated
+`stack.py` and `cqx inspect` require (`cqx.loader.step_assembly` and inspection
+of `CLEARANCE` and `INTERFERENCE_BETWEEN`), failing fast with a clear message
+naming the required `cqx` capability or version. When the 3D step fails, retain
+the already-computed 2D `links` result alongside the 3D error (with `ok: false`
+/ non-zero exit) rather than discarding it behind `{"error": ...}`.
+
+`env.cqx()` in `src\kat\env.py` currently checks executable discovery only, and
+`mate_stack` invokes `_cqx` only after running `export_step` for every board.
+
+### FR-069: Resolve STEP paths relative to the generated stack model
+
+**Open.** Make `kat pcb mate --stack` work when given a relative stack-file path
+or relative `--out` directory, and keep the generated `stack.py` runnable from
+any working directory. In `src\kat\pcb\stacking.py`, a relative `stack` or
+`out` leaves `steps[key]` relative to the caller's working directory (`_plan`
+writes `"step": str(steps[key])` into `out / "stack.json"`), while `_cqx` runs
+`cqx inspect stack.py` with `cwd=out`; `step_assembly(e["step"])` in `_MODEL`
+then resolves the relative path a second time against `out` and fails to read
+the STEP file. Write STEP paths in `stack.json` relative to `stack.py`'s
+directory (or as filenames inside `out`) and resolve them against
+`Path(__file__).parent` in `_MODEL`.
+
+### FR-070: Handle duplicate nested STEP product and solid names in 3D stack assemblies
+
+**Open.** Ensure `kat pcb mate --stack` handles KiCad STEP exports in which a
+footprint instance's STEP product sub-assembly contains a solid with the same
+name as the sub-assembly. CadQuery's `cq.Assembly.add` enforces unique names
+across the whole `self.objects` subtree (including each sub-assembly's own name
+and descendants), not only among direct siblings, raising
+`ValueError: Unique name is required`.
+
+The STEP loader fix belongs in `cqx` (`cqx.loader.step_assembly` uniquifying
+against `assy.objects`), while `_MODEL` in `src\kat\pcb\stacking.py` also
+builds nested `cq.Assembly` nodes (`stack`, board keys, `"body"` and part
+references) that share `objects` namespaces. Coordinate with `cqx`, guard name
+collisions in `stack.py` where needed, and cover a KiCad board STEP containing a
+named single-solid product sub-assembly in `tests\test_pcb_stack3d.py`.
+
+### FR-071: Distinguish invalid 3D models and housing standoff from unseated connectors
+
+**Partial.** In `mate_stack` (`src\kat\pcb\stacking.py`), do not report a
+connector pair involving an invalid B-rep model as `not_seated` with zero gap.
+Currently `invalid_models` collects parts marked invalid by `cqx inspect`, but
+`counts` and `ok` ignore `invalid_models`, and affected connector rows report
+`seated: false, touching: false, gap: 0.0, contact_mm2: 0.0, overlap_mm3: 0.0`
+inside `not_seated`. Report unmeasured connector pairs with `seated: null` and
+the reason, keep them separate from `not_seated`, and include invalid models in
+`counts` / `ok` so broken 3D geometry neither passes silently nor appears as a
+zero-gap seating error.
+
+In addition, `engage` defaults to `"flush"` (coplanar housing contact); pairs
+whose housings intentionally remain apart at nominal mated height while
+contacts engage fail `not_seated` without explanation. Report the distance
+between facing housing planes on `not_seated` rows and hint at
+`"engage": "touch"`.
+
 ## Resolved
 
 ### FR-027: Document literal SKiDL pin-name selection
